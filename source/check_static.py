@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: OFL-1.1
+"""检查静态版的命名、字重、字符映射和排版宽度"""
+
+import argparse
+from pathlib import Path
+
+import ots
+import uharfbuzz as hb
+from fontTools.ttLib import TTFont
+from PIL import ImageFont
+
+
+def check(source, paths):
+    variable = TTFont(source)
+    family = variable["name"].getBestFamilyName()
+    ref = hb.Font(hb.Face(source.read_bytes()))
+    used = set()
+    for path in paths:
+        ots.sanitize(str(path), check=True)
+        f = TTFont(path)
+        w = f["OS/2"].usWeightClass
+        assert w not in used, path
+        used.add(w)
+        assert not set(f.keys()).intersection(
+            {"gvar", "fvar", "avar", "HVAR", "VVAR", "MVAR"}
+        ), path
+        assert f.getBestCmap() == variable.getBestCmap(), path
+        assert f["name"].getBestFamilyName() == family, path
+        assert f["name"].getDebugName(6) == path.stem, path
+        assert f["name"].getDebugName(0) == variable["name"].getDebugName(0), path
+        assert bool(f["OS/2"].fsSelection & 32) == (w == 700), path
+        assert (
+            ImageFont.truetype(str(path), 60).getmask("第3名 李华 LiHua_03").getbbox()
+        )
+        ref.set_variations({"wght": w})
+        face = hb.Font(hb.Face(path.read_bytes()))
+        assert face.face.glyph_count == ref.face.glyph_count
+        error = max(
+            abs(face.get_glyph_h_advance(i) - ref.get_glyph_h_advance(i))
+            for i in range(ref.face.glyph_count)
+        )
+        print(path.name, w, error)
+        assert error <= 1, path
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("font", type=Path)
+    parser.add_argument("static", type=Path, nargs="+")
+    args = parser.parse_args()
+    check(args.font, args.static)
