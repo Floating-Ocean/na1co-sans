@@ -278,6 +278,7 @@ def main():
     p.add_argument("--scale", type=float, default=1.15)
     p.add_argument("--shift", type=float, default=-0.02)
     p.add_argument("--space", type=float, default=0.24)
+    p.add_argument("--hhea", type=int, nargs=3, metavar=("ASCENT", "DESCENT", "GAP"))
     args = p.parse_args()
     if (
         not re.fullmatch("[A-Za-z][A-Za-z0-9 ]{1,45}", args.family)
@@ -306,6 +307,10 @@ def main():
             cn, {"wght": (lo, default, hi)}, inplace=True, optimize=False
         )
     print(merge(cn, en, rows, args), "glyphs", flush=True)
+    # 混排时仍用源字体的升部定位西文，合并后再设置输出行距
+    if args.hhea:
+        h = cn["hhea"]
+        h.ascent, h.descent, h.lineGap = args.hhea
     rename(cn, en, args.family)
     set_styles(cn)
     cn.save(args.output)

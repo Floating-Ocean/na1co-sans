@@ -12,12 +12,15 @@ from PIL import ImageFont
 
 def check(source, paths):
     variable = TTFont(source)
+    metrics = ("ascent", "descent", "lineGap")
     family = variable["name"].getBestFamilyName()
     ref = hb.Font(hb.Face(source.read_bytes()))
     used = set()
     for path in paths:
         ots.sanitize(str(path), check=True)
         f = TTFont(path)
+        for field in metrics:
+            assert getattr(f["hhea"], field) == getattr(variable["hhea"], field), path
         w = f["OS/2"].usWeightClass
         assert w not in used, path
         used.add(w)
