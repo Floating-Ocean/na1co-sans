@@ -6,6 +6,7 @@ from pathlib import Path
 
 import ots
 import uharfbuzz as hb
+from blend import measure
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
 
@@ -44,6 +45,9 @@ def check(source, paths):
         )
         print(path.name, w, error)
         assert error <= 1, path
+        for sample in ("日田目口", "HEFIN", "0123456789"):
+            width = measure(f, w, [sample])
+            assert abs(width - measure(variable, w, [sample])) < 3, (path, sample)
 
 
 if __name__ == "__main__":

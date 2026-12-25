@@ -7,7 +7,7 @@ from pathlib import Path
 
 import ots
 import uharfbuzz as hb
-from blend import STYLES, axis, calibrate, measure
+from blend import STYLES, axis, calibrate, han_weight, has_weight_curve, measure
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
 
@@ -15,7 +15,9 @@ from PIL import ImageFont
 def check(chinese, latin, output, scale, ratio):
     c, l, f = [TTFont(path) for path in (chinese, latin, output)]
     lo = int(max(axis(c).minValue, axis(l).minValue))
-    hi = int(min(axis(c).maxValue, axis(l).maxValue))
+    source_hi = int(min(axis(c).maxValue, axis(l).maxValue))
+    calibrated = has_weight_curve(c, lo, source_hi)
+    hi = 1000 if calibrated else source_hi
     assert (axis(f).minValue, axis(f).maxValue) == (lo, hi)
     assert set(c.getBestCmap()) <= set(f.getBestCmap())
     assert all(
@@ -24,7 +26,7 @@ def check(chinese, latin, output, scale, ratio):
     )
     ots.sanitize(str(output), check=True)
     base, font = [hb.Font(hb.Face(path.read_bytes())) for path in (chinese, output)]
-    rows = calibrate(c, l, lo, hi, int(axis(f).defaultValue), scale, ratio)
+    rows = calibrate(c, l, lo, source_hi, int(axis(f).defaultValue), scale, ratio)
     matched = [r[1] for r in rows]
     assert matched == sorted(matched)
     assert [rows[i][0] for i in (0, -1)] == [lo, hi]
@@ -49,7 +51,7 @@ def check(chinese, latin, output, scale, ratio):
     for w in sorted({lo, hi, int(axis(f).defaultValue), (lo + hi) // 2, lo + 1}):
         probe.set_variation_by_axes([w])
         assert probe.getmask("第3名 LiHua_03").getbbox()
-        base.set_variations({"wght": w})
+        base.set_variations({"wght": han_weight(w) if calibrated else w})
         font.set_variations({"wght": w})
         for attr in ("get_glyph_h_advance", "get_glyph_v_advance"):
             x, y = getattr(base, attr), getattr(font, attr)

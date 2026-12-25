@@ -17,7 +17,7 @@ from fontTools.ttLib.tables._f_v_a_r import NamedInstance
 from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib.instancer import instantiateVariableFont
-from fontTools.varLib.models import VariationModel
+from fontTools.varLib.models import VariationModel, normalizeValue, piecewiseLinearMap
 
 STYLES = {
     100: "Thin",
@@ -30,6 +30,37 @@ STYLES = {
     800: "ExtraBold",
     900: "Black",
 }
+
+# 同一档字重分别对应思源黑体的轴坐标和西文放大后的竖笔宽度（千分之一 em）。
+HAN_WEIGHTS = {250: 250, 300: 268, 400: 350, 500: 455, 700: 640, 900: 780, 1000: 900}
+LATIN_STEMS = {250: 37, 300: 44, 400: 70, 500: 97, 700: 125, 900: 148, 1000: 166}
+
+
+def has_weight_curve(font, lo, hi):
+    return (lo, hi) == (250, 900) and "avar" in font
+
+
+def han_weight(weight):
+    return piecewiseLinearMap(weight, HAN_WEIGHTS)
+
+
+def align_weights(font, rows):
+    """在源轴上选取默认字重和两端，再把公开的 wght 坐标映射到该区间。"""
+    limits = (250, 400, max(HAN_WEIGHTS))
+    source = {
+        w: font.normalizeLocation({"wght": han_weight(w)})["wght"] for w, *_ in rows
+    }
+    bounds = tuple(source[w] for w in limits)
+    instantiateVariableFont(
+        font, {"wght": tuple(map(han_weight, limits))}, inplace=True, optimize=False
+    )
+    a = axis(font)
+    a.minValue, a.defaultValue, a.maxValue = limits
+    font["OS/2"].usWeightClass = a.defaultValue
+    font["avar"].segments["wght"] = {
+        normalizeValue(w, limits): normalizeValue(value, bounds)
+        for w, value in source.items()
+    }
 
 
 def set_styles(font):
@@ -103,7 +134,7 @@ class Outline(BasePen):
 
 
 def measure(font, weight, groups):
-    gs = font.getGlyphSet(location={"wght": weight})
+    gs = font.getGlyphSet(location={"wght": weight} if "fvar" in font else None)
     cmap = font.getBestCmap()
 
     def sample(char):
@@ -127,7 +158,8 @@ def axis(font):
 
 
 def calibrate(cn, en, lo, hi, default, scale=1.15, ratio=1.15):
-    weights = sorted(set(range(int(lo), int(hi) + 1, 25)) | {default, int(hi)})
+    end = max(HAN_WEIGHTS) if has_weight_curve(cn, lo, hi) else int(hi)
+    weights = sorted(set(range(int(lo), end + 1, 25)) | {default, end})
     a = axis(en)
     candidates = sorted(
         set(range(int(a.minValue), int(a.maxValue) + 1, 5)) | {int(a.maxValue)}
@@ -135,30 +167,40 @@ def calibrate(cn, en, lo, hi, default, scale=1.15, ratio=1.15):
     samples = {
         v: scale * measure(en, v, ["HEFIN", "hilnu", "0689"]) for v in candidates
     }
+
+    def closest(target, minimum):
+        return min(
+            (k for k in candidates if k >= minimum),
+            key=lambda k: abs(samples[k] - target),
+        )
+
+    groups = ["日田目口", "山中川门", "工十王正"]
     rows = []
-    previous = min(candidates)
+    v = spacing = min(candidates)
     for w in weights:
-        width = measure(cn, w, ["日田目口", "山中川门", "工十王正"])
-        v = min(
-            (k for k in candidates if k >= previous),
-            key=lambda k: abs(samples[k] - ratio * width),
-        )
-        previous = v
-        rows.append(
-            (w, v, round(width, 2), round(samples[v], 2), round(samples[v] / width, 3))
-        )
+        # 沿用原来的字宽曲线，900 以上保持 Black 的西文字宽。
+        width = measure(cn, min(w, hi), groups)
+        spacing = closest(ratio * width, spacing)
+        if has_weight_curve(cn, lo, hi):
+            width = measure(cn, han_weight(w), groups)
+            v = closest(piecewiseLinearMap(w, LATIN_STEMS), v)
+        else:
+            v = spacing
+        rows.append((w, v, round(width, 2), round(samples[v], 2), spacing))
     return rows
 
 
-def snapshot(gs, name, scale, dy, space):
+def snapshot(gs, spacing, name, scale, dy, space):
     src = gs[name]
     pen = TTGlyphPen(None)
     rec = DecomposingRecordingPen(gs)
     src.draw(rec)
-    rec.replay(TransformPen(pen, (scale, 0, 0, scale, 0, dy)))
+    width = src.width if spacing is gs else spacing[name].width
+    dx = (width - src.width) * scale / 2
+    rec.replay(TransformPen(pen, (scale, 0, 0, scale, dx, dy)))
     glyph = pen.glyph()
     glyph.recalcBounds(None)
-    advance = round(space if space is not None else src.width * scale)
+    advance = round(space if space is not None else width * scale)
     pts = GlyphCoordinates(getattr(glyph, "coordinates", []))
     pts.extend([(0, 0), (advance, 0), (0, 0), (0, 0)])
     return glyph, pts
@@ -171,7 +213,17 @@ def merge(cn, en, rows, args):
         for w, *_ in rows
     ]
     model = VariationModel([{"wght": x} if x else {} for x in coords])
-    masters = [en.getGlyphSet(location={"wght": v}) for _, v, *_ in rows]
+    # 900 以下的西文增量仍在 Black 处归零，避免扩展上限改变原有字宽的取整。
+    black = next((x for x, (w, *_) in zip(coords, rows) if w == 900), 1)
+    if 0 < black < 1:
+        for support in model.supports[1:]:
+            start, peak, _ = support["wght"]
+            if 0 < peak < black:
+                support["wght"] = (start, peak, black)
+        model._computeDeltaWeights()
+    weights = {k for _, v, _, _, spacing in rows for k in (v, spacing)}
+    glyphs = {w: en.getGlyphSet(location={"wght": w}) for w in weights}
+    masters = [(glyphs[v], glyphs[spacing]) for _, v, _, _, spacing in rows]
     upm = cn["head"].unitsPerEm
     scale = args.scale * upm / en["head"].unitsPerEm
     dy = cn["hhea"].ascent - scale * en["hhea"].ascent + args.shift * upm
@@ -191,7 +243,7 @@ def merge(cn, en, rows, args):
         if name in cn["glyf"]:
             raise ValueError(name)
         space = args.space * upm if code in (32, 160) else None
-        data = [snapshot(gs, src, scale, dy, space) for gs in masters]
+        data = [snapshot(gs, spacing, src, scale, dy, space) for gs, spacing in masters]
         glyph = data[model.reverseMapping[0]][0]
         for g, _ in data:
             if (getattr(g, "endPtsOfContours", []), getattr(g, "flags", [])) != (
@@ -302,7 +354,9 @@ def main():
     default = int(max(lo, min(400, hi)))
     rows = calibrate(cn, en, lo, hi, default, args.scale, args.ratio)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    if axis(cn).defaultValue != default:
+    if has_weight_curve(cn, lo, hi):
+        align_weights(cn, rows)
+    elif axis(cn).defaultValue != default:
         instantiateVariableFont(
             cn, {"wght": (lo, default, hi)}, inplace=True, optimize=False
         )
