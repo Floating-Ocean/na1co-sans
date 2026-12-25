@@ -31,7 +31,7 @@ def label(x, y, text, size, weight=400, color=INK, right=False, stroke=0, edge=N
 
 label(78, 75, "中西文混排", 30, 550)
 label(305, 75, "VARIABLE  SANS", 28, 540)
-label(1722, 75, "wght 250 — 900    /    v1.000", 28, 490, right=True)
+label(1722, 75, "wght 250 — 1000    /    v1.000", 28, 490, right=True)
 line(78, 132, 1722, 132)
 for i in range(10, -1, -1):
     label(

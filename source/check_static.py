@@ -6,18 +6,22 @@ from pathlib import Path
 
 import ots
 import uharfbuzz as hb
+from blend import measure
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
 
 
 def check(source, paths):
     variable = TTFont(source)
+    metrics = ("ascent", "descent", "lineGap")
     family = variable["name"].getBestFamilyName()
     ref = hb.Font(hb.Face(source.read_bytes()))
     used = set()
     for path in paths:
         ots.sanitize(str(path), check=True)
         f = TTFont(path)
+        for field in metrics:
+            assert getattr(f["hhea"], field) == getattr(variable["hhea"], field), path
         w = f["OS/2"].usWeightClass
         assert w not in used, path
         used.add(w)
@@ -41,6 +45,9 @@ def check(source, paths):
         )
         print(path.name, w, error)
         assert error <= 1, path
+        for sample in ("日田目口", "HEFIN", "0123456789"):
+            width = measure(f, w, [sample])
+            assert abs(width - measure(variable, w, [sample])) < 3, (path, sample)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ weight.value=w;document.querySelector('#value').textContent=w;
 document.documentElement.style.setProperty('--w',w);
 document.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.textContent==w));
 };
-for(const n of [...new Set([300,400,500,600,700,800,@hi])].filter(n=>n>=@lo&&n<=@hi)){
+for(const n of [...new Set([300,400,500,600,700,800,900,@hi])].filter(n=>n>=@lo&&n<=@hi)){
  const b=document.createElement('button');b.textContent=n;b.onclick=()=>setWeight(n);
  document.querySelector('nav').append(b);
  const row=document.createElement('div');row.className='row';
