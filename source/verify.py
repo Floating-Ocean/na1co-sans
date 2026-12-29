@@ -12,6 +12,18 @@ from fontTools.ttLib import TTFont
 from PIL import ImageFont
 
 
+def kerning(font, text, **features):
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf, features)
+    glyphs = [g.codepoint for g in buf.glyph_infos]
+    assert glyphs == [font.get_nominal_glyph(ord(c)) for c in text], text
+    return sum(p.x_advance for p in buf.glyph_positions) - sum(
+        font.get_glyph_h_advance(g) for g in glyphs
+    )
+
+
 def check(chinese, latin, output, scale, ratio):
     c, l, f = [TTFont(path) for path in (chinese, latin, output)]
     lo = int(max(axis(c).minValue, axis(l).minValue))
@@ -58,7 +70,19 @@ def check(chinese, latin, output, scale, ratio):
             error = max(abs(x(i) - y(i)) for i in range(base.face.glyph_count))
             print(w, attr, error)
             assert error <= 2
-    for w, _, expected_cn, expected_en, _ in rows:
+    source = hb.Font(hb.Face(latin.read_bytes()))
+    factor = scale * font.face.upem / source.face.upem
+    for w, _, expected_cn, expected_en, spacing in rows:
+        font.set_variations({"wght": w})
+        source.set_variations({"wght": spacing})
+        for pair in ("WA", "AV", "To", "AC", "ÀV", ".@", "ff", "fi", "fj", "fl", "tt"):
+            expected = kerning(source, pair, liga=False) * factor
+            assert abs(kerning(font, pair) - round(expected)) <= 1, (w, pair)
+        assert kerning(font, "中WA") == kerning(font, "WA") < 0
+        assert kerning(font, "WA", kern=False) == kerning(font, "HH A A 第3名") == 0
+        if w == 1000:
+            for pair in ("&A", "&X", "KX", "Yē", "Tř", "Ąj"):
+                assert kerning(font, pair) > kerning(source, pair) * factor, pair
         cn = measure(f, w, ["日田目口", "山中川门", "工十王正"])
         en = measure(f, w, ["HEFIN", "hilnu", "0689"])
         print(w, round(cn, 2), round(en, 2), round(en / cn, 3))
