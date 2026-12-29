@@ -18,7 +18,7 @@ def export(path, directory):
     assert a.getBestCmap() == b.getBestCmap()
     assert a["name"].getDebugName(6) == b["name"].getDebugName(6)
     assert a["OS/2"].usWeightClass == b["OS/2"].usWeightClass
-    for tag in ("fvar", "avar", "gvar"):
+    for tag in ("fvar", "avar", "gvar", "GDEF", "GPOS", "GSUB"):
         assert a.getTableData(tag) == b.getTableData(tag) if tag in a else tag not in b
     print(target, flush=True)
 

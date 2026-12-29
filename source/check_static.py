@@ -9,6 +9,7 @@ import uharfbuzz as hb
 from blend import measure
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
+from verify import kerning
 
 
 def check(source, paths):
@@ -45,6 +46,8 @@ def check(source, paths):
         )
         print(path.name, w, error)
         assert error <= 1, path
+        for text in ("中WA", "AV", "To", "office waffle fjord little", "&A", "KX"):
+            assert kerning(face, text) == kerning(ref, text), (path, text)
         for sample in ("日田目口", "HEFIN", "0123456789"):
             width = measure(f, w, [sample])
             assert abs(width - measure(variable, w, [sample])) < 3, (path, sample)

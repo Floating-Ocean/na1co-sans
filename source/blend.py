@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: OFL-1.1
-"""在构建时把西文字形和字宽映射到中文字体的 wght 轴。"""
+"""在构建时把西文字形、字宽和字偶距映射到中文字体的 wght 轴。"""
 
 import argparse
 import re
@@ -18,6 +18,7 @@ from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.varLib.models import VariationModel, normalizeValue, piecewiseLinearMap
+from latin import add_kerning
 
 STYLES = {
     100: "Thin",
@@ -232,6 +233,7 @@ def merge(cn, en, rows, args):
     order = list(cn.getGlyphOrder())
     if not all(c in cmap for c in range(32, 127)):
         raise ValueError("西文字体缺少基本 ASCII 字形")
+    kern_names = {}
     for code, src in sorted(cmap.items()):
         if not (
             32 <= code <= 126
@@ -243,6 +245,9 @@ def merge(cn, en, rows, args):
         if name in cn["glyf"]:
             raise ValueError(name)
         space = args.space * upm if code in (32, 160) else None
+        # 空格单独定宽，不套用源字体针对其原有空格的收紧规则。
+        if space is None:
+            kern_names[src] = name
         data = [snapshot(gs, spacing, src, scale, dy, space) for gs, spacing in masters]
         glyph = data[model.reverseMapping[0]][0]
         for g, _ in data:
@@ -268,6 +273,7 @@ def merge(cn, en, rows, args):
     if len(order) > 65535:
         raise ValueError("合并后超出 TrueType 字形数量上限")
     cn.setGlyphOrder(order)
+    add_kerning(cn, en, kern_names, coords, rows, scale)
     # 轮廓和前进宽度均由 gvar 提供，不保留旧的字宽索引
     for tag in ("HVAR", "VVAR", "DSIG"):
         if tag in cn:
